@@ -1,17 +1,22 @@
 package main
 
 import (
+	"crypto/rand"
 	"errors"
 	"fmt"
 	"io"
+	"math/big"
 	"net"
 	"time"
+
+	"example.com/Cryptographic-protocol-Lab/internal/dh"
 
 	"example.com/Cryptographic-protocol-Lab/internal/wire"
 )
 
 func main() {
-	listener, err := net.Listen("tcp", "127.0.0.1:9000")
+
+	listener, err := net.Listen("tcp", "127.0.0.1:9001")
 	if err != nil {
 		panic(err)
 	}
@@ -22,6 +27,25 @@ func main() {
 		panic(err)
 	}
 	defer conn.Close()
+	receivedBytes, err := wire.ReadFrame(conn)
+	if err != nil {
+		panic(err)
+	}
+	clientPublic := new(big.Int).SetBytes(receivedBytes)
+	p := big.NewInt(23)
+	g := big.NewInt(5)
+	privateValue, err := rand.Int(rand.Reader, big.NewInt(20))
+	if err != nil {
+		panic(err)
+	}
+	privateValue.Add(privateValue, big.NewInt(2))
+	serverPublic := dh.PublicValue(p, g, privateValue)
+	err = wire.WriteFrame(conn, serverPublic.Bytes())
+	if err != nil {
+		panic(err)
+	}
+	secretValue := dh.SharedSecret(clientPublic, privateValue, p)
+	fmt.Println(secretValue)
 	fmt.Println("Client connected!")
 	for {
 		var netErr net.Error
@@ -51,4 +75,5 @@ func main() {
 			break
 		}
 	}
+
 }

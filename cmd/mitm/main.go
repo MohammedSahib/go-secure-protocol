@@ -51,6 +51,9 @@ func main() {
 	}
 
 	receivedBytes, err = wire.ReadFrame(serverConn)
+	if err != nil {
+		panic(err)
+	}
 	serverPublic := new(big.Int).SetBytes(receivedBytes)
 	fmt.Println("Intercepted serverPublic value -> ", serverPublic)
 	sharedKeyWithServer := dh.SharedSecret(serverPublic, mitmPrivate, p)

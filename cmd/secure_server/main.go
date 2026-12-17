@@ -39,32 +39,53 @@ func main() {
 	}
 	defer listener.Close()
 	fmt.Println("Server listening on port 9001...")
-	conn, err := listener.Accept()
-	if err != nil {
-		panic(err)
+
+	for {
+		conn, err := listener.Accept()
+		if err != nil {
+			fmt.Println("Accept error:", err)
+			continue
+		}
+
+		fmt.Println("Client connected:", conn.RemoteAddr())
+		handleConnection(conn, serverIdentity, trustedClientIdentity)
 	}
+}
+
+func handleConnection(conn net.Conn, serverIdentity ed25519.PrivateKey, trustedClientIdentity ed25519.PublicKey) {
 	defer conn.Close()
+
+	err := conn.SetReadDeadline(time.Now().Add(10 * time.Second))
+	if err != nil {
+		fmt.Println("Failed to set deadline:", err)
+		return
+	}
 
 	receivedBytes, err := wire.ReadFrame(conn)
 	if err != nil {
-		panic(err)
+		fmt.Println("Handshake read error:", err)
+		return
 	}
 	clientPubKey, err := ecdh.X25519().NewPublicKey(receivedBytes)
 	if err != nil {
-		panic(err)
+		fmt.Println("Invalid client public key:", err)
+		return
 	}
 	privateKey, err := handshake.GenerateEphemeralKey()
 	if err != nil {
-		panic(err)
+		fmt.Println("Key generation failed:", err)
+		return
 	}
 	serverPubKey := privateKey.PublicKey().Bytes()
 	err = wire.WriteFrame(conn, serverPubKey)
 	if err != nil {
-		panic(err)
+		fmt.Println("Handshake write error:", err)
+		return
 	}
 	sharedKey, err := privateKey.ECDH(clientPubKey)
 	if err != nil {
-		panic(err)
+		fmt.Println("Key exchange failed:", err)
+		return
 	}
 
 	transcript, err := handshake.BuildTranscript(
@@ -73,37 +94,46 @@ func main() {
 	)
 
 	if err != nil {
-		panic(err)
+		fmt.Println("Transcript error:", err)
+		return
 	}
 	signingData, err := handshake.SignatureData("server", transcript)
 	if err != nil {
-		panic(err)
+		fmt.Println("Signature data error:", err)
+		return
 	}
 	signature := ed25519.Sign(serverIdentity, signingData)
 	err = wire.WriteFrame(conn, signature)
 	if err != nil {
-		panic(err)
+		fmt.Println("Signature write error:", err)
+		return
 	}
 	//receive and verify signature from client
 	clientSignature, err := wire.ReadFrame(conn)
 	if err != nil {
-		panic(err)
+		fmt.Println("Client signature read error:", err)
+		return
 	}
 	clientSigningData, err := handshake.SignatureData("client", transcript)
 	if err != nil {
-		panic(err)
+		fmt.Println("Signature data error:", err)
+		return
 	}
 	if !ed25519.Verify(trustedClientIdentity, clientSigningData, clientSignature) {
-		panic("Client authentication failed")
+		fmt.Println("Client authentication failed")
+		return
 	}
 	fmt.Println("Client authenticated successfully!")
+
 	clientToServer, serverToClient, err := handshake.DeriveKeys(sharedKey, transcript)
 	if err != nil {
-		panic(err)
+		fmt.Println("Key derivation failed:", err)
+		return
 	}
 	session, err := record.NewSession(serverToClient, clientToServer)
 	if err != nil {
-		panic(err)
+		fmt.Println("Session creation failed:", err)
+		return
 	}
 
 	for {
@@ -143,7 +173,5 @@ func main() {
 			fmt.Println("Write error: ", err) //Not panic used as a possible case is connection closing abruptly, leading to a writer error but this is not sufficient a reason to close the entire server
 			break
 		}
-
 	}
-
 }

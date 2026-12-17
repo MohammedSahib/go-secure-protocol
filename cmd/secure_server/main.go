@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"example.com/Cryptographic-protocol-Lab/internal/handshake"
+	"example.com/Cryptographic-protocol-Lab/internal/record"
 	"example.com/Cryptographic-protocol-Lab/internal/wire"
 )
 
@@ -65,11 +66,12 @@ func main() {
 	if err != nil {
 		panic(err)
 	}
-	fmt.Println("shared key is ", sharedKey)
+
 	transcript, err := handshake.BuildTranscript(
 		clientPubKey.Bytes(),
 		serverPubKey,
 	)
+
 	if err != nil {
 		panic(err)
 	}
@@ -95,6 +97,15 @@ func main() {
 		panic("Client authentication failed")
 	}
 	fmt.Println("Client authenticated successfully!")
+	clientToServer, serverToClient, err := handshake.DeriveKeys(sharedKey, transcript)
+	if err != nil {
+		panic(err)
+	}
+	session, err := record.NewSession(serverToClient, clientToServer)
+	if err != nil {
+		panic(err)
+	}
+
 	for {
 		var netErr net.Error
 		err := conn.SetReadDeadline(time.Now().Add(5 * time.Second))
@@ -116,12 +127,23 @@ func main() {
 			fmt.Println("Other error:", err)
 			break
 		}
-		fmt.Println("Received:", string(message))
-		err = wire.WriteFrame(conn, []byte("ACK: "+string(message)))
+		plainText, err := session.Decrypt(message)
 		if err != nil {
-			fmt.Println("Write error:", err) //Not panic used as a possible case is connection closing abruptly, leading to a writer error but this is not sufficient a reason to close the entire server
+			fmt.Println("Decryption failed: ", err)
 			break
 		}
+		fmt.Println("Received: ", string(plainText))
+		encryptedResponse, err := session.Encrypt([]byte("ACK: " + string(plainText)))
+		if err != nil {
+			fmt.Println("Encrypting response failed", err)
+			break
+		}
+		err = wire.WriteFrame(conn, encryptedResponse)
+		if err != nil {
+			fmt.Println("Write error: ", err) //Not panic used as a possible case is connection closing abruptly, leading to a writer error but this is not sufficient a reason to close the entire server
+			break
+		}
+
 	}
 
 }

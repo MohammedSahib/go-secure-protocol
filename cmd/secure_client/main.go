@@ -8,6 +8,7 @@ import (
 	"os"
 
 	"example.com/Cryptographic-protocol-Lab/internal/handshake"
+	"example.com/Cryptographic-protocol-Lab/internal/record"
 	"example.com/Cryptographic-protocol-Lab/internal/wire"
 )
 
@@ -29,7 +30,7 @@ func main() {
 	clientIdentity := ed25519.PrivateKey(clientPrivateBytes)
 	trustedServerIdentity := ed25519.PublicKey(serverPublicBytes)
 
-	conn, err := net.Dial("tcp", "127.0.0.1:9000")
+	conn, err := net.Dial("tcp", "127.0.0.1:9001")
 	if err != nil {
 		panic(err)
 	}
@@ -78,16 +79,29 @@ func main() {
 		panic(err)
 	}
 	fmt.Println("Server authenticated successfully")
+	clientToServer, serverToClient, err := handshake.DeriveKeys(sharedKey, transcript)
+	if err != nil {
+		panic(err)
+	}
+	session, err := record.NewSession(clientToServer, serverToClient)
+	if err != nil {
+		panic(err)
+	}
+
 	clientSignature := ed25519.Sign(clientIdentity, clientSigningData)
 	err = wire.WriteFrame(conn, clientSignature)
 	if err != nil {
 		panic(err)
 	}
 
-	fmt.Println("Here is the sharedKey -> ", sharedKey)
 	messages := []string{"HELLO", "MESSAGE 2", "GOODBYE"}
 	for _, message := range messages {
-		err = wire.WriteFrame(conn, []byte(message))
+		encryptedMessage, err := session.Encrypt([]byte(message))
+		if err != nil {
+			fmt.Println("Error in encrypting message to be sent")
+			break
+		}
+		err = wire.WriteFrame(conn, encryptedMessage)
 		if err != nil {
 			panic(err)
 		}
@@ -95,7 +109,12 @@ func main() {
 		if err != nil {
 			panic(err)
 		}
-		fmt.Println(string(response))
+		plainText, err := session.Decrypt(response)
+		if err != nil {
+			fmt.Println("Error decrypting server message")
+			break
+		}
+		fmt.Println(string(plainText))
 	}
 
 }
